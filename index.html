@@ -258,7 +258,35 @@ function restIssues(m,days,extra){
 function nowShift(){const d=now(),h=d.getHours();if(h<6)return{d:addD(ymd(d),-1),s:'C'};if(h<14)return{d:ymd(d),s:'A'};if(h<22)return{d:ymd(d),s:'B'};return{d:ymd(d),s:'C'}}
 function opsPeople(){return S.people.filter(p=>p.kip>0)}
 function realPeople(){return S.people.filter(p=>p.mnv!=='admin')}
-function todoList(){const me=S.me;return S.phieu.filter(p=>(p.trangThai==='CHO_XN'&&p.doiVoi===me.mnv)||(me.vaiTro==='ADMIN'&&p.trangThai==='CHO_DUYET'))}
+const partners=p=>String(p.doiVoi||'').split(',').filter(Boolean);
+const confirmed=p=>String(p.daXN||'').split(',').filter(Boolean);
+const needMe=(p,m)=>p.trangThai==='CHO_XN'&&partners(p).includes(m)&&!confirmed(p).includes(m);
+function todoList(){const me=S.me;return S.phieu.filter(p=>needMe(p,me.mnv)||(me.vaiTro==='ADMIN'&&p.trangThai==='CHO_DUYET'))}
+function pendClash(ch){const out=new Set();for(const c of ch){const p=PEND.get(c.m+'|'+c.d);if(p)out.add(`Ngày ${vn(c.d)} ${person(c.m)?.hoTen} đang có phiếu khác chờ xác nhận. Chờ phiếu đó xong (hoặc rút phiếu) rồi mới tạo phiếu mới, để hai phiếu không đè lên nhau.`)}return[...out]}
+function nm(m){return esc((person(m)?.hoTen||m).split(' ').slice(-1)[0])}
+function explainHtml(sg,who,to){
+  const lines=[];const W=person(who);
+  sg.plan.forEach((r,i)=>{const d=r.d,s0=eff(who,d);
+    const orig=m=>{const o=eff(m,d);return o===''?'X':o};
+    if(d<=to&&isShift(s0)){
+      // chuỗi người lấp ca
+      let need=s0,chain=[],guard=0;
+      while(guard++<4){const T=sg.grp.find(p=>p.mnv!==who&&r.a[p.mnv]===need&&orig(p.mnv)!==need);if(!T)break;chain.push([T.mnv,orig(T.mnv),need]);if(!isShift(orig(T.mnv)))break;need=orig(T.mnv)}
+      let t=`<b>${vn(d)}</b>: ${esc(W.hoTen.split(' ').pop())} nghỉ ${SHIFTS[s0].t}. `;
+      if(chain.length===1&&!isShift(chain[0][1]))t+=`${nm(chain[0][0])} đang nghỉ nên đi thay ${SHIFTS[s0].t}.`;
+      else if(chain.length){t+=chain.map(([m,a,b])=>isShift(a)?`${nm(m)} chuyển từ ${SHIFTS[a].t} sang ${SHIFTS[b].t}`:`${nm(m)} (đang nghỉ) vào ${SHIFTS[b].t}`).join(', ')+'.';
+        const frees=sg.grp.filter(p=>p.mnv!==who&&!isShift(orig(p.mnv)));
+        const why=frees.map(F=>{const prev=i?sg.plan[i-1].a[F.mnv]:eff(F.mnv,addD(d,-1));const nx=sg.plan[i+1]?sg.plan[i+1].a[F.mnv]:eff(F.mnv,addD(d,1));
+          if(BAD[prev+'>'+s0])return`${nm(F.mnv)} không vào thẳng ${SHIFTS[s0].t} được vì ${prev==='C'?'vừa hết ca C lúc 6h sáng':'vừa hết ca B lúc 22h tối hôm trước'}, chưa đủ 12 tiếng nghỉ`;
+          if(BAD[s0+'>'+nx])return`${nm(F.mnv)} không đi ${SHIFTS[s0].t} được vì hôm sau phải đi ${SHIFTS[nx].t}, chưa đủ 12 tiếng nghỉ`;return''}).filter(Boolean);
+        if(why.length)t+=` <span class="muted">Lý do phải đổi vòng: ${why.join('; ')}.</span>`}
+      lines.push(t);
+    }else{
+      const mv=sg.grp.filter(p=>!(p.mnv===who&&d<=to)&&r.a[p.mnv]!==orig(p.mnv)).map(p=>`${nm(p.mnv)} ${orig(p.mnv)} → ${r.a[p.mnv]}`);
+      if(mv.length)lines.push(`<b>${vn(d)}</b>: chỉnh thêm để mọi người đủ 12 tiếng nghỉ giữa hai ca: ${mv.join(', ')}.`);
+    }});
+  return `<div class="card" style="background:var(--pink)"><h3 style="color:var(--deep)">App tư vấn cách xếp ca</h3>${lines.map(l=>`<p class="small" style="margin:6px 0">${l}</p>`).join('')}<p class="hint" style="margin-top:8px">Nguyên tắc: giữa hai ca phải nghỉ ít nhất 12 tiếng. Ai vừa hết ca C (6h sáng) thì chưa vào ca A, B cùng ngày được; ai vừa hết ca B (22h) thì chưa vào ca A sáng hôm sau được. Vì vậy người đi ca A ngày đầu xin nghỉ thường phải đổi vòng: người ca B lên ca A, người ca C lên ca B, người đang nghỉ vào ca C.</p></div>`;
+}
 
 /* ---------- GỢI Ý XẾP CA KHI MỘT NGƯỜI NGHỈ ---------- */
 function perms(arr){if(arr.length<=1)return[arr];const o=[];arr.forEach((x,i)=>{for(const r of perms(arr.filter((_,j)=>j!==i)))o.push([x,...r])});return o}
@@ -340,12 +368,12 @@ function render(){
 function renderLogin(){
   $('#nav').hidden=true;
   $('#root').innerHTML=`<div class="center"><div class="login"><img src="${LOGO}" alt="Xi măng Cẩm Phả"><h1>Đi ca CCR</h1><p>Xem ai ca A, B, C, đổi ca và xin nghỉ</p>
-  <form id="fl"><label>Mã nhân viên<input id="lm" inputmode="numeric" autocomplete="username" required></label>
+  <form id="fl"><label>Mã nhân viên<input id="lm" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" required></label>
   <label>Mật khẩu<input id="lp" type="password" autocomplete="current-password" required></label>
   <div id="le"></div><button class="btn" id="lb">Đăng nhập</button></form>
   <p class="small muted" style="margin-top:16px">Lần đầu đăng nhập, mật khẩu là mã nhân viên của anh. App sẽ yêu cầu đổi ngay.</p>${installHint()}</div></div>`;
   $('#fl').onsubmit=async e=>{e.preventDefault();$('#lb').disabled=true;$('#le').innerHTML='';
-    try{const r=await api('login',{mnv:$('#lm').value.trim(),pw:$('#lp').value});TOKEN=r.token;localStorage.setItem('dica_tok',TOKEN);await load();if(r.mustChange)askPw(true)}
+    try{const r=await api('login',{mnv:$('#lm').value.trim().toLowerCase(),pw:$('#lp').value.trim()});TOKEN=r.token;localStorage.setItem('dica_tok',TOKEN);await load();if(r.mustChange)askPw(true)}
     catch(er){$('#le').innerHTML=`<div class="err">${esc(er.message)}</div>`}finally{$('#lb').disabled=false}};
 }
 function installHint(){
@@ -365,17 +393,23 @@ function renderHome(){
   const ppl=opsPeople();
   const cards=['A','B','C'].map(s=>{
     const rows=CD_ORDER.map(cd=>{const ps=ppl.filter(p=>p.congDoan===cd&&eff(p.mnv,day)===s);
-      return ps.length?ps.map(p=>`<li><span class="pos">${CD[p.congDoan]}</span><span class="nm ${p.mnv===me.mnv?'me':''}">${esc(p.hoTen)}</span>${changed(p.mnv,day)?'<span class="tag">Đổi ca</span>':''}${PEND.has(p.mnv+'|'+day)?'<span class="tag g">Chờ XN</span>':''}</li>`).join(''):`<li><span class="pos">${CD[cd]}</span><span class="nm" style="color:var(--red)">Chưa có người</span></li>`}).join('');
+      const dup=ps.length>1?'<span class="tag" style="background:var(--red);color:#fff">Trùng</span>':'';
+      return ps.length?ps.map(p=>`<li><span class="pos">${CD[p.congDoan]}</span><span class="nm ${p.mnv===me.mnv?'me':''}">${esc(p.hoTen)}</span>${changed(p.mnv,day)?'<span class="tag">Đổi ca</span>':''}${PEND.has(p.mnv+'|'+day)?'<span class="tag g">Chờ XN</span>':''}${dup}</li>`).join(''):`<li><span class="pos">${CD[cd]}</span><span class="nm" style="color:var(--red)">Chưa có người</span></li>`}).join('');
     const extra=realPeople().filter(p=>!p.kip&&eff(p.mnv,day)===s).map(p=>`<li><span class="pos">Hỗ trợ</span><span class="nm">${esc(p.hoTen)}</span></li>`).join('');
     return `<section class="shift ${s} ${ns.d===day&&ns.s===s?'now':''}"><div class="hd"><b>${SHIFTS[s].t}</b><span>${SHIFTS[s].h}</span>${ns.d===day&&ns.s===s?'<i>Đang trực</i>':''}</div><ul class="ppl">${rows}${extra}</ul></section>`}).join('');
   const nghi=realPeople().filter(p=>{const c=eff(p.mnv,day);return c&&!isShift(c)&&c!=='X'&&c!=='+'&&c!=='-'});
+  const pendL=realPeople().filter(p=>{const q=PEND.get(p.mnv+'|'+day);if(!q)return false;const c=q.changes.find(x=>x.m===p.mnv&&x.d===day);return c&&NGHI_T[c.c]&&!nghi.includes(p)});
   const offs=opsPeople().filter(p=>eff(p.mnv,day)==='X');
+  let chk='';if(me.vaiTro==='ADMIN'){const bad=[];for(const k of [1,2,3,4])for(const cd of CD_ORDER){const ps=opsPeople().filter(p=>p.kip===k&&p.congDoan===cd);if(ps.length!==1)bad.push(`Kíp ${k} có ${ps.length} người ${CD[cd]}${ps.length?' ('+ps.map(p=>esc(p.hoTen)).join(', ')+')':''}`)}
+    const dups=[];for(const s of ['A','B','C'])for(const cd of CD_ORDER){const ps=opsPeople().filter(p=>p.congDoan===cd&&eff(p.mnv,day)===s);if(ps.length>1)dups.push(`${SHIFTS[s].t} có ${ps.length} người ${CD[cd]}`)}
+    if(bad.length)chk+=`<div class="err"><b>Danh sách kíp chưa đúng:</b> ${bad.join('; ')}. Sửa cột <b>kip</b> trong trang NhanVien của Google Sheet, mỗi kíp đúng 1 người mỗi công đoạn.</div>`;
+    if(dups.length)chk+=`<div class="err"><b>Ca bị trùng người:</b> ${dups.join('; ')}. Thường do hai phiếu chồng lên nhau. Vào mục Phiếu, chọn Tất cả, bấm Hủy hiệu lực ở phiếu sai rồi tạo lại.</div>`}
   const hc=realPeople().filter(p=>['+','-'].includes(eff(p.mnv,day)));
   const isToday=day===ymd(now());
   const hero=`<div class="hero"><h1>${isToday?'Hôm nay':'Ngày'} ${vnf(day)}</h1><p>${['Chủ nhật','Thứ hai','Thứ ba','Thứ tư','Thứ năm','Thứ sáu','Thứ bảy'][pd(day).getDay()]}${isToday?' · bây giờ là '+SHIFTS[ns.s].t:''}</p>
   <div class="dnav"><button id="dp" aria-label="Ngày trước">‹</button><label class="lbl" style="margin:0;color:#fff;font-size:16px">📅 Chọn ngày<input type="date" id="dsel" value="${day}"></label><button id="dn" aria-label="Ngày sau">›</button>${isToday?'':'<button id="dt" style="font-size:13px;padding:0 10px">Hôm nay</button>'}</div></div>`;
-  $('#root').innerHTML=shell(`${todo.length?`<div class="alert">Có ${todo.length} phiếu chờ bạn xác nhận<button data-go="list">Xem</button></div>`:''}${strip}${cards}
-   <div class="card"><h3>Nghỉ phép, nghỉ chế độ</h3>${nghi.length?`<div class="chips">${nghi.map(p=>`<span class="chip">${codeHtml(eff(p.mnv,day))}${esc(p.hoTen)} · ${esc(NGHI_T[eff(p.mnv,day)]||'')}</span>`).join('')}</div>`:'<span class="muted small">Không ai nghỉ</span>'}</div>
+  $('#root').innerHTML=shell(`${chk}${todo.length?`<div class="alert">Có ${todo.length} phiếu chờ bạn xác nhận<button data-go="list">Xem</button></div>`:''}${strip}${cards}
+   <div class="card"><h3>Nghỉ phép, nghỉ chế độ</h3>${nghi.length?`<div class="chips">${nghi.map(p=>`<span class="chip">${codeHtml(eff(p.mnv,day))}${esc(p.hoTen)} · ${esc(NGHI_T[eff(p.mnv,day)]||'')}</span>`).join('')}</div>`:'<span class="muted small">Không ai nghỉ</span>'}${pendL.length?`<div class="chips" style="margin-top:8px">${pendL.map(p=>`<span class="chip">${esc(p.hoTen)} · xin nghỉ, chờ xác nhận</span>`).join('')}</div>`:''}</div>
    <div class="card"><h3>Nghỉ theo lịch (X)</h3><div class="chips">${offs.map(p=>`<span class="chip">${esc(p.hoTen)}</span>`).join('')||'<span class="muted small">Không có</span>'}</div>${hc.length?`<h3 style="margin-top:12px">Hành chính</h3><div class="chips">${hc.map(p=>`<span class="chip">${esc(p.hoTen)}</span>`).join('')}</div>`:''}</div>`,hero);
   $('#dp').onclick=()=>{day=addD(day,-1);render()};$('#dn').onclick=()=>{day=addD(day,1);render()};
   if($('#dt'))$('#dt').onclick=()=>{day=ymd(now());render()};
@@ -407,7 +441,7 @@ function renderMonth(){
 }
 
 /* ---------- TẠO PHIẾU ---------- */
-let F={k:'doi',d:null,p:null,d2:'',tu:null,den:null,ma:'Ô',mode:'one',who:null};
+let F={k:'doi',d:null,p:null,d2:'',tu:null,den:null,ma:'Ô',mode:'auto',who:null};
 function renderNew(){
   const me=S.me,admin=me.vaiTro==='ADMIN';
   if(!F.d){const t=addD(ymd(now()),1);F.d=t;F.tu=t;F.den=t}
@@ -436,23 +470,34 @@ function renderNew(){
     const days=[];for(let d=F.tu;d<=F.den&&days.length<200;d=addD(d,1))days.push(d);
     const work=days.filter(d=>isShift(eff(who,d)));
     body+=`<p class="hint">Trong khoảng này ${esc(who===me.mnv?'bạn':W.hoTen)} có <b>${work.length}</b> ca phải đi (${work.map(d=>vn(d).split(' ')[1]+' '+eff(who,d)).join(', ')||'không có'}). Ngày nghỉ theo lịch (X) không tính.</p>`;
-    body+=`<label>Ai làm thay</label><div class="pick"><button data-mode="one" aria-pressed="${F.mode==='one'}"><span class="nm">Một người làm thay tất cả các ca<small>Người đó phải bấm xác nhận</small></span></button><button data-mode="mgr" aria-pressed="${F.mode==='mgr'}"><span class="nm">Nhờ quản lý sắp xếp<small>App gợi ý cách chia ca cho ${cands.filter(p=>p.congDoan===W.congDoan).length} người còn lại trong công đoạn</small></span></button></div>`;
-    if(F.mode==='one'){
+    if(!['auto','one','mgr'].includes(F.mode))F.mode='auto';
+    body+=`<label>Ai làm thay</label><div class="pick">
+      <button data-mode="auto" aria-pressed="${F.mode==='auto'}"><span class="nm">App đề xuất cách xếp ca (nên dùng)<small>App tự tìm cách ít phải đổi nhất, kể cả đổi vòng nhiều người. Mọi người bị đổi ca đều phải bấm xác nhận.</small></span></button>
+      <button data-mode="one" aria-pressed="${F.mode==='one'}"><span class="nm">Tự chọn một người làm thay<small>Chỉ dùng khi người đó đang nghỉ và đủ 12 tiếng nghỉ</small></span></button>
+      <button data-mode="mgr" aria-pressed="${F.mode==='mgr'}"><span class="nm">Nhờ quản lý sắp xếp<small>Quản lý duyệt và xếp ca giúp</small></span></button></div>`;
+    F._conf=[];F._sg=null;
+    if(F.mode==='auto'&&work.length){
+      const sg=suggest(who,F.tu,F.den,F.ma);
+      if(sg.ok){changes=work.map(d=>({m:who,d,c:F.ma})).concat(sg.changes);F._conf=[...new Set(sg.changes.map(c=>c.m).filter(m=>m!==who))];
+        pv=explainHtml(sg,who,F.den)+`<div class="card" style="background:var(--gray)"><h3>Lịch sau khi đổi</h3>${planHtml(sg,who)}${sg.warn.map(w=>`<div class="warn">${esc(w)}</div>`).join('')}<p class="small">Cần <b>${F._conf.length}</b> người xác nhận: ${F._conf.map(m=>esc(person(m).hoTen)).join(', ')}. Phiếu có hiệu lực khi tất cả đã đồng ý.</p></div>`}
+      else{errs.push(sg.msg+' Hãy chọn "Nhờ quản lý sắp xếp".')}
+    }else if(F.mode==='one'){
       body+=`<div class="pick">${cands.map(p=>{const free=work.filter(d=>isFree(eff(p.mnv,d))).length;return`<button data-p="${esc(p.mnv)}" aria-pressed="${F.p===p.mnv}"><span class="code ${free===work.length?'k-X':'k-L'}">${free}/${work.length}</span><span class="nm">${esc(p.hoTen)}<small>${esc(CD[p.congDoan])} · rảnh ${free}/${work.length} ca cần thay</small></span></button>`}).join('')}</div>`;
-      if(F.p){for(const d of work){const s=eff(who,d),o=eff(F.p,d);if(!isFree(o)){errs.push(`Ngày ${vn(d)} ${person(F.p).hoTen} đang ${isShift(o)?'đi '+SHIFTS[o].t:'nghỉ '+o}, không thay được.`)}changes.push({m:who,d,c:F.ma},{m:F.p,d,c:s})}
-        const ex=new Map(changes.map(c=>[c.m+'|'+c.d,c.c]));warns=restIssues(F.p,work,ex);pv=previewTable(changes)}
-    }else{
+      if(F.p){for(const d of work){const s=eff(who,d),o=eff(F.p,d);if(!isFree(o)){errs.push(`Ngày ${vn(d)} ${person(F.p).hoTen} đang ${isShift(o)?'đi '+SHIFTS[o].t:'nghỉ '+o}, không thay được. Chọn "App đề xuất" để app tìm cách đổi vòng.`)}changes.push({m:who,d,c:F.ma},{m:F.p,d,c:s})}
+        const ex=new Map(changes.map(c=>[c.m+'|'+c.d,c.c]));restIssues(F.p,work,ex).forEach(w=>errs.push(w+'. Chọn "App đề xuất" để app tìm cách đổi vòng.'));pv=previewTable(changes);F._conf=[F.p]}
+    }else if(F.mode==='mgr'){
       changes=work.map(d=>({m:who,d,c:F.ma}));
       const sg=work.length?suggest(who,F.tu,F.den,F.ma):null;
-      if(sg)pv=sg.ok?`<div class="card" style="background:var(--gray)"><h3>Gợi ý xếp ca (quản lý sẽ duyệt)</h3>${planHtml(sg,who)}${sg.warn.map(w=>`<div class="warn">${esc(w)}</div>`).join('')}</div>`:`<div class="warn">${esc(sg.msg)}</div>`;
-      if(admin&&sg&&sg.ok)F._sg=sg;else F._sg=null;
+      if(sg)pv=sg.ok?explainHtml(sg,who,F.den)+`<div class="card" style="background:var(--gray)"><h3>Gợi ý cho quản lý</h3>${planHtml(sg,who)}${sg.warn.map(w=>`<div class="warn">${esc(w)}</div>`).join('')}</div>`:`<div class="warn">${esc(sg.msg)}</div>`;
+      if(admin&&sg&&sg.ok)F._sg=sg;
     }
     if(!work.length)errs.push('Không có ca nào phải đi trong khoảng ngày này.');
   }
+  if(changes.length)pendClash(changes).forEach(e=>errs.push(e));
   body+=pv+errs.map(e=>`<div class="err">${esc(e)}</div>`).join('')+warns.map(w=>`<div class="warn">⚠ ${esc(w)}</div>`).join('');
   body+=`<label>Lý do<textarea id="fr" rows="2" placeholder="Ví dụ: việc gia đình">${esc(F.lyDo||'')}</textarea></label>`;
-  const can=changes.length&&!errs.length&&(F.k!=='doi'&&F.mode==='mgr'||F.p);
-  body+=`<button class="btn" id="fs" ${can?'':'disabled'}>${admin?'Lưu và áp dụng ngay':F.mode==='mgr'&&F.k!=='doi'?'Gửi quản lý':'Gửi cho người làm thay xác nhận'}</button>`;
+  const can=changes.length&&!errs.length&&(F.k==='doi'?F.p:(F.mode==='mgr'||F._conf.length));
+  body+=`<button class="btn" id="fs" ${can?'':'disabled'}>${admin?'Lưu và áp dụng ngay':F.k!=='doi'&&F.mode==='mgr'?'Gửi quản lý':F.k!=='doi'&&F._conf.length>1?'Gửi cho '+F._conf.length+' người xác nhận':'Gửi cho người làm thay xác nhận'}</button>`;
   $('#root').innerHTML=shell(body,`<div class="hero"><h1>Tạo phiếu</h1><p>${F.k==='doi'?'Đổi ca với người cùng công đoạn. Than và lò nung đổi chéo được.':'Xin nghỉ và chọn người làm thay.'}</p></div>`);
   const re=()=>{F.lyDo=$('#fr')?.value||F.lyDo;render()};
   document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{F.k=b.dataset.k;F.p=null;re()});
@@ -464,8 +509,8 @@ function renderNew(){
   $('#fs').onclick=async()=>{
     $('#fs').disabled=true;
     let all=changes;if(admin&&F._sg&&F.mode==='mgr'&&F.k!=='doi')all=changes.concat(F._sg.changes);
-    try{await api('create',{phieu:{loai:F.k==='doi'?'DOICA':'NGHI',ma:F.k==='doi'?'':F.ma,nguoiTao:who,doiVoi:F.mode==='mgr'&&F.k!=='doi'?'':F.p,tu:F.k==='doi'?F.d:F.tu,den:F.k==='doi'?(F.d2||F.d):F.den,lyDo:$('#fr').value,changes:all}});
-      toast(admin?'Đã áp dụng':'Đã gửi, chờ xác nhận');F={k:F.k,d:null,p:null,d2:'',tu:null,den:null,ma:'Ô',mode:'one',who:F.who};view='list';listTab='mine';await load()}
+    try{await api('create',{phieu:{loai:F.k==='doi'?'DOICA':'NGHI',ma:F.k==='doi'?'':F.ma,nguoiTao:who,doiVoi:F.k==='doi'?F.p:(F.mode==='mgr'?'':F._conf.join(',')),tu:F.k==='doi'?F.d:F.tu,den:F.k==='doi'?(F.d2||F.d):F.den,lyDo:$('#fr').value,changes:all}});
+      toast(admin?'Đã áp dụng':'Đã gửi, chờ xác nhận');F={k:F.k,d:null,p:null,d2:'',tu:null,den:null,ma:'Ô',mode:'auto',who:F.who};view='list';listTab='mine';await load()}
     catch(e){toast(e.message);$('#fs').disabled=false}};
 }
 function previewTable(ch){
@@ -475,21 +520,22 @@ function previewTable(ch){
 
 /* ---------- DANH SÁCH PHIẾU ---------- */
 function phDesc(p){
-  const a=person(p.nguoiTao),b=person(p.doiVoi);
+  const a=person(p.nguoiTao),ps=partners(p),b=person(ps[0]),cf=confirmed(p);
+  const who=ps.map(m=>esc(person(m)?.hoTen||m)+(cf.includes(m)?' ✓':'')).join(', ');
   if(p.loai==='DOICA')return`<b>${esc(a?.hoTen)}</b> đổi ca với <b>${esc(b?.hoTen)}</b>`;
   if(p.loai==='DIEUCHINH')return`<b>Quản lý chỉnh lịch</b>`;
-  return`<b>${esc(a?.hoTen)}</b> ${esc(NGHI_T[p.ma]||'nghỉ')}${b?` · <b>${esc(b.hoTen)}</b> làm thay`:''}`;
+  return`<b>${esc(a?.hoTen)}</b> ${esc(NGHI_T[p.ma]||'nghỉ')}${ps.length?` · ${ps.length>1?'xếp lại ca, cần xác nhận':'làm thay'}: <b>${who}</b>`:''}`;
 }
 function renderList(){
   const me=S.me,admin=me.vaiTro==='ADMIN';
-  const sets={todo:todoList(),mine:S.phieu.filter(p=>p.nguoiTao===me.mnv||p.doiVoi===me.mnv),all:S.phieu};
+  const sets={todo:todoList(),mine:S.phieu.filter(p=>p.nguoiTao===me.mnv||partners(p).includes(me.mnv)),all:S.phieu};
   const arr=(sets[listTab]||[]).slice().sort((a,b)=>b.taoLuc.localeCompare(a.taoLuc)).slice(0,150);
   const tabs=[['todo','Cần tôi xác nhận ('+sets.todo.length+')'],['mine','Của tôi'],['all','Tất cả']];
   const cards=arr.map(p=>{
     const days=[...new Set(p.changes.map(c=>c.d))].sort();
-    const canResp=(p.trangThai==='CHO_XN'&&p.doiVoi===me.mnv)||(admin&&(p.trangThai==='CHO_XN'||p.trangThai==='CHO_DUYET'));
+    const canResp=needMe(p,me.mnv)||(admin&&(p.trangThai==='CHO_XN'||p.trangThai==='CHO_DUYET'));
     const canCancel=(p.nguoiTao===me.mnv&&p.trangThai!=='DA_XN'&&p.trangThai!=='HUY'&&p.trangThai!=='TU_CHOI')||(admin&&p.trangThai==='DA_XN');
-    return`<div class="card ph"><div class="l1"><b>${phDesc(p)}</b><span class="st st-${p.trangThai}">${ST[p.trangThai]}</span></div>
+    return`<div class="card ph"><div class="l1"><b>${phDesc(p)}</b><span class="st st-${p.trangThai}">${ST[p.trangThai]}${p.trangThai==='CHO_XN'&&partners(p).length>1?` (${confirmed(p).length}/${partners(p).length})`:''}</span></div>
     <p class="muted small">${p.tu===p.den?vnf(p.tu):vnf(p.tu)+' → '+vnf(p.den)} · gửi lúc ${esc(p.taoLuc.replace('T',' ').slice(0,16))}</p>
     ${p.lyDo?`<p>“${esc(p.lyDo)}”</p>`:''}
     <details><summary class="small muted">Chi tiết thay đổi (${p.changes.length})</summary>${previewTableStatic(p.changes)}</details>
