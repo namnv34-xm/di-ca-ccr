@@ -186,7 +186,7 @@ const NGHI = [
   {c:'NB',t:'Nghỉ bù',g:'cd'},{c:'TT',t:'Nghỉ tự túc',g:'cd'},{c:'CT',t:'Đi công tác',g:'cd'},{c:'H',t:'Đi học, tập huấn',g:'cd'},{c:'L',t:'Nghỉ lễ',g:'cd'}];
 const NGHI_T = Object.fromEntries(NGHI.map(x=>[x.c,x.t]));
 const ST = {CHO_XN:'Chờ người kia xác nhận',CHO_DUYET:'Chờ quản lý sắp xếp',DA_XN:'Đã có hiệu lực',TU_CHOI:'Bị từ chối',HUY:'Đã hủy'};
-const BAD = {'B>A':1,'C>A':1,'C>B':1}; // nghỉ giữa 2 ca dưới 12 giờ
+const BAD = {'C>A':1}; // nghỉ giữa 2 ca dưới 8 giờ (C hết 6h sáng rồi vào A 6h cùng ngày). B>A và C>B nghỉ đúng 8 giờ nên được phép
 
 const $ = s=>document.querySelector(s);
 const esc = v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -252,7 +252,7 @@ function eligible(a,b){if(!a||!b||a.mnv===b.mnv||!a.kip&&a.congDoan==='HC')retur
 function restIssues(m,days,extra){
   const out=[];const set=new Set();
   for(const d of days){set.add(addD(d,-1));set.add(d)}
-  for(const d of [...set].sort()){const a=eff(m,d,extra),b=eff(m,addD(d,1),extra);if(BAD[a+'>'+b])out.push(`${person(m).hoTen}: ${SHIFTS[a].t} ngày ${vn(d)} rồi ${SHIFTS[b].t} ngày ${vn(addD(d,1))}, nghỉ giữa hai ca dưới 12 tiếng`)}
+  for(const d of [...set].sort()){const a=eff(m,d,extra),b=eff(m,addD(d,1),extra);if(BAD[a+'>'+b])out.push(`${person(m).hoTen}: ${SHIFTS[a].t} ngày ${vn(d)} rồi ${SHIFTS[b].t} ngày ${vn(addD(d,1))}, nghỉ giữa hai ca dưới 8 tiếng`)}
   return out;
 }
 function nowShift(){const d=now(),h=d.getHours();if(h<6)return{d:addD(ymd(d),-1),s:'C'};if(h<14)return{d:ymd(d),s:'A'};if(h<22)return{d:ymd(d),s:'B'};return{d:ymd(d),s:'C'}}
@@ -277,15 +277,15 @@ function explainHtml(sg,who,to){
       else if(chain.length){t+=chain.map(([m,a,b])=>isShift(a)?`${nm(m)} chuyển từ ${SHIFTS[a].t} sang ${SHIFTS[b].t}`:`${nm(m)} (đang nghỉ) vào ${SHIFTS[b].t}`).join(', ')+'.';
         const frees=sg.grp.filter(p=>p.mnv!==who&&!isShift(orig(p.mnv)));
         const why=frees.map(F=>{const prev=i?sg.plan[i-1].a[F.mnv]:eff(F.mnv,addD(d,-1));const nx=sg.plan[i+1]?sg.plan[i+1].a[F.mnv]:eff(F.mnv,addD(d,1));
-          if(BAD[prev+'>'+s0])return`${nm(F.mnv)} không vào thẳng ${SHIFTS[s0].t} được vì ${prev==='C'?'vừa hết ca C lúc 6h sáng':'vừa hết ca B lúc 22h tối hôm trước'}, chưa đủ 12 tiếng nghỉ`;
-          if(BAD[s0+'>'+nx])return`${nm(F.mnv)} không đi ${SHIFTS[s0].t} được vì hôm sau phải đi ${SHIFTS[nx].t}, chưa đủ 12 tiếng nghỉ`;return''}).filter(Boolean);
+          if(BAD[prev+'>'+s0])return`${nm(F.mnv)} không vào thẳng ${SHIFTS[s0].t} được vì vừa hết ca C lúc 6h sáng, chưa đủ 8 tiếng nghỉ`;
+          if(BAD[s0+'>'+nx])return`${nm(F.mnv)} không đi ${SHIFTS[s0].t} được vì hôm sau phải đi ${SHIFTS[nx].t}, chưa đủ 8 tiếng nghỉ`;return''}).filter(Boolean);
         if(why.length)t+=` <span class="muted">Lý do phải đổi vòng: ${why.join('; ')}.</span>`}
       lines.push(t);
     }else{
       const mv=sg.grp.filter(p=>!(p.mnv===who&&d<=to)&&r.a[p.mnv]!==orig(p.mnv)).map(p=>`${nm(p.mnv)} ${orig(p.mnv)} → ${r.a[p.mnv]}`);
-      if(mv.length)lines.push(`<b>${vn(d)}</b>: chỉnh thêm để mọi người đủ 12 tiếng nghỉ giữa hai ca: ${mv.join(', ')}.`);
+      if(mv.length)lines.push(`<b>${vn(d)}</b>: chỉnh thêm để mọi người đủ 8 tiếng nghỉ giữa hai ca: ${mv.join(', ')}.`);
     }});
-  return `<div class="card" style="background:var(--pink)"><h3 style="color:var(--deep)">App tư vấn cách xếp ca</h3>${lines.map(l=>`<p class="small" style="margin:6px 0">${l}</p>`).join('')}<p class="hint" style="margin-top:8px">Nguyên tắc: giữa hai ca phải nghỉ ít nhất 12 tiếng. Ai vừa hết ca C (6h sáng) thì chưa vào ca A, B cùng ngày được; ai vừa hết ca B (22h) thì chưa vào ca A sáng hôm sau được. Vì vậy người đi ca A ngày đầu xin nghỉ thường phải đổi vòng: người ca B lên ca A, người ca C lên ca B, người đang nghỉ vào ca C.</p></div>`;
+  return `<div class="card" style="background:var(--pink)"><h3 style="color:var(--deep)">App tư vấn cách xếp ca</h3>${lines.map(l=>`<p class="small" style="margin:6px 0">${l}</p>`).join('')}<p class="hint" style="margin-top:8px">Nguyên tắc: giữa hai ca phải nghỉ ít nhất 8 tiếng. Vì vậy ai vừa hết ca C lúc 6h sáng thì không vào ca A cùng ngày được (không có giờ nghỉ), còn vào ca B lúc 14h thì được. Người vừa hết ca B lúc 22h vẫn vào ca A sáng hôm sau được (nghỉ đúng 8 tiếng). Riêng người đi ca A ngày đầu xin nghỉ thì người đang nghỉ vừa hết ca C sáng hôm đó, nên app vẫn phải đổi vòng.</p></div>`;
 }
 
 /* ---------- GỢI Ý XẾP CA KHI MỘT NGƯỜI NGHỈ ---------- */
@@ -337,7 +337,7 @@ function suggest(mnv,from,to,code){
       if(t.length)warn.push(`${p.hoTen}: ${t.join(', ')}.`)}
     return{ok:true,changes,plan,grp,days,ext,warn,extra};
   }
-  return{ok:false,msg:'Không tìm được cách xếp mà vẫn đủ 12 tiếng nghỉ giữa hai ca. Quản lý cần xếp tay hoặc cho người của công đoạn khác hỗ trợ.'};
+  return{ok:false,msg:'Không tìm được cách xếp mà vẫn đủ 8 tiếng nghỉ giữa hai ca. Quản lý cần xếp tay hoặc cho người của công đoạn khác hỗ trợ.'};
 }
 function planHtml(sg,mnv){
   const P=person(mnv);
@@ -348,7 +348,7 @@ function planHtml(sg,mnv){
       if(isShift(c))by[c]=ch?`<b style="color:var(--red)">${n}</b>`:n;else off.push(c&&c!=='X'?`${n} (${esc(c)})`:(ch?`<b style="color:var(--red)">${n}</b>`:n))}
     h+=`<tr><td>${vn(r.d)}</td><td>${by.A}</td><td>${by.B}</td><td>${by.C}</td><td class="muted">${off.join(', ')}</td></tr>`;
   }
-  return h+'</table><p class="hint">Tên màu đỏ là người đổi so với lịch cũ. '+(sg.ext?`Lịch cần chỉnh thêm ${sg.ext} ngày sau khi ${esc(P.hoTen)} đi làm lại để đủ 12 tiếng nghỉ giữa hai ca.`:'')+'</p>';
+  return h+'</table><p class="hint">Tên màu đỏ là người đổi so với lịch cũ. '+(sg.ext?`Lịch cần chỉnh thêm ${sg.ext} ngày sau khi ${esc(P.hoTen)} đi làm lại để đủ 8 tiếng nghỉ giữa hai ca.`:'')+'</p>';
 }
 
 /* ---------- GIAO DIỆN ---------- */
@@ -473,7 +473,7 @@ function renderNew(){
     if(!['auto','one','mgr'].includes(F.mode))F.mode='auto';
     body+=`<label>Ai làm thay</label><div class="pick">
       <button data-mode="auto" aria-pressed="${F.mode==='auto'}"><span class="nm">App đề xuất cách xếp ca (nên dùng)<small>App tự tìm cách ít phải đổi nhất, kể cả đổi vòng nhiều người. Mọi người bị đổi ca đều phải bấm xác nhận.</small></span></button>
-      <button data-mode="one" aria-pressed="${F.mode==='one'}"><span class="nm">Tự chọn một người làm thay<small>Chỉ dùng khi người đó đang nghỉ và đủ 12 tiếng nghỉ</small></span></button>
+      <button data-mode="one" aria-pressed="${F.mode==='one'}"><span class="nm">Tự chọn một người làm thay<small>Chỉ dùng khi người đó đang nghỉ và đủ 8 tiếng nghỉ</small></span></button>
       <button data-mode="mgr" aria-pressed="${F.mode==='mgr'}"><span class="nm">Nhờ quản lý sắp xếp<small>Quản lý duyệt và xếp ca giúp</small></span></button></div>`;
     F._conf=[];F._sg=null;
     if(F.mode==='auto'&&work.length){
